@@ -265,3 +265,273 @@ plt.legend()
 plt.grid(alpha=0.3)
 plt.tight_layout()
 plt.show()
+
+
+# ==================================================
+# 8. DISPROPORTIONALITÄT (GALLAGHER-INDEX)
+# ==================================================
+
+def gallagher(stimmen, sitze):
+    stimmenanteile = stimmen / stimmen.sum() * 100
+    sitzanteile = sitze / sitze.sum() * 100
+
+    differenzen = sitzanteile - stimmenanteile
+
+    return np.sqrt(0.5 * np.sum(differenzen ** 2))
+
+
+gallagher_ergebnisse = {}
+
+for name, daten in ergebnisse.items():
+
+    werte = []
+
+    for i in range(anzahl_simulationen):
+        g = gallagher(
+            stimmen_ergebnisse[i],
+            daten[i]
+        )
+        werte.append(g)
+
+    gallagher_ergebnisse[name] = np.array(werte)
+
+
+print("\nDURCHSCHNITTLICHER GALLAGHER-INDEX\n")
+
+for name, werte in gallagher_ergebnisse.items():
+    print(f"{name}: {werte.mean():.3f}")
+
+
+# Visualisierung
+
+namen = list(gallagher_ergebnisse.keys())
+
+durchschnitte = [
+    gallagher_ergebnisse[name].mean()
+    for name in namen
+]
+
+plt.figure(figsize=(11, 6))
+
+plt.bar(namen, durchschnitte)
+
+plt.ylabel("Durchschnittlicher Gallagher-Index")
+plt.title("Disproportionalität der Wahlsysteme")
+plt.xticks(rotation=25, ha="right")
+plt.grid(axis="y", alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+
+# ==================================================
+# 9. STANDARDERROR UND KONFIDENZINTERVALLE
+# ==================================================
+
+from math import sqrt
+
+def statistik(werte):
+    werte = np.asarray(werte, dtype=float)
+
+    n = len(werte)
+    mittelwert = np.mean(werte)
+
+    standardabweichung = np.std(werte, ddof=1)
+
+    se = standardabweichung / sqrt(n)
+
+    untergrenze = mittelwert - 1.96 * se
+    obergrenze = mittelwert + 1.96 * se
+
+    return mittelwert, se, untergrenze, obergrenze
+
+
+print("\n95%-KONFIDENZINTERVALLE\n")
+
+for name, werte in gallagher_ergebnisse.items():
+
+    mw, se, unten, oben = statistik(werte)
+
+    print(name)
+    print(f"  Mittelwert: {mw:.3f}")
+    print(f"  Standardfehler: {se:.3f}")
+    print(f"  95%-KI: [{unten:.3f}; {oben:.3f}]")
+    print()
+
+
+# Gepaarten Vergleich der 5%-Hürde auswerten
+
+differenzen = (
+    gallagher_ergebnisse["Verhältniswahl mit 5%"]
+    - gallagher_ergebnisse["Verhältniswahl ohne Hürde"]
+)
+
+mw, se, unten, oben = statistik(differenzen)
+
+print("EINFLUSS DER 5%-HÜRDE AUF DEN GALLAGHER-INDEX")
+print(f"Mittlere Differenz: {mw:+.3f}")
+print(f"Standardfehler: {se:.3f}")
+print(f"95%-KI: [{unten:.3f}; {oben:.3f}]")
+
+
+# Konfidenzintervalle visualisieren
+
+namen = list(gallagher_ergebnisse.keys())
+
+mittel = []
+fehler = []
+
+for name in namen:
+    mw, se, _, _ = statistik(gallagher_ergebnisse[name])
+
+    mittel.append(mw)
+    fehler.append(1.96 * se)
+
+plt.figure(figsize=(11, 6))
+
+plt.errorbar(
+    range(len(namen)),
+    mittel,
+    yerr=fehler,
+    fmt="o",
+    capsize=5
+)
+
+plt.xticks(range(len(namen)), namen, rotation=25, ha="right")
+plt.ylabel("Gallagher-Index")
+plt.title("Geschätzte Disproportionalität mit 95%-Intervallen")
+plt.grid(axis="y", alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+
+# ==================================================
+# 10. ROBUSTHEITSANALYSE
+# ==================================================
+
+konzentrationen = [15, 60]
+sperrklauseln = [0.0, 0.05]
+
+robustheit = {}
+
+for konzentration in konzentrationen:
+
+    # Eigener Zufallsstrom pro Konzentrationsmodell
+    rng_robust = np.random.default_rng(
+        2026 + konzentration
+    )
+
+    # Ergebnisse für beide Sperrklauseln
+    for huerde in sperrklauseln:
+        robustheit[(konzentration, huerde)] = []
+
+    for _ in range(anzahl_simulationen):
+
+        # Wahlkreise mit veränderter Streuung
+        anteile = rng_robust.dirichlet(
+            basis * konzentration,
+            size=anzahl_wahlkreise
+        )
+
+        stimmen = np.array([
+            rng_robust.multinomial(
+                waehler_pro_wahlkreis, p
+            )
+            for p in anteile
+        ])
+
+        gesamt = stimmen.sum(axis=0)
+
+        # Beide Hürden auf dieselbe Wahl anwenden
+        for huerde in sperrklauseln:
+
+            sitze = dhondt(
+                gesamt,
+                anzahl_sitze,
+                sperrklausel=huerde
+            )
+
+            index = gallagher(gesamt, sitze)
+
+            robustheit[(konzentration, huerde)].append(
+                index
+            )
+
+
+# In Arrays umwandeln
+for schluessel in robustheit:
+    robustheit[schluessel] = np.array(
+        robustheit[schluessel]
+    )
+
+
+# Ergebnisse ausgeben
+print("\nROBUSTHEITSANALYSE\n")
+
+for konzentration in konzentrationen:
+    for huerde in sperrklauseln:
+
+        werte = robustheit[(konzentration, huerde)]
+        mw, se, unten, oben = statistik(werte)
+
+        print(
+            f"Konzentration: {konzentration}, "
+            f"Sperrklausel: {huerde:.0%}"
+        )
+        print(f"Gallagher-Index: {mw:.3f}")
+        print(f"95%-KI: [{unten:.3f}; {oben:.3f}]")
+        print()
+
+
+# Wechselwirkung berechnen:
+# Wie verändert sich der Effekt der 5%-Hürde
+# zwischen den beiden Konzentrationsmodellen?
+
+effekt_15 = (
+    robustheit[(15, 0.05)]
+    - robustheit[(15, 0.0)]
+)
+
+effekt_60 = (
+    robustheit[(60, 0.05)]
+    - robustheit[(60, 0.0)]
+)
+
+wechselwirkung = effekt_60.mean() - effekt_15.mean()
+
+# Da die beiden Konzentrationsmodelle getrennte
+# Simulationsfolgen verwenden:
+se_wechselwirkung = np.sqrt(
+    np.var(effekt_15, ddof=1) / anzahl_simulationen
+    + np.var(effekt_60, ddof=1) / anzahl_simulationen
+)
+
+print("WECHSELWIRKUNG")
+print(f"Geschätzter Effekt: {wechselwirkung:+.3f}")
+print(f"Standardfehler: {se_wechselwirkung:.3f}")
+
+
+# Visualisierung
+plt.figure(figsize=(10, 6))
+
+for huerde in sperrklauseln:
+
+    werte = [
+        robustheit[(k, huerde)].mean()
+        for k in konzentrationen
+    ]
+
+    plt.plot(
+        konzentrationen,
+        werte,
+        marker="o",
+        label=f"Sperrklausel {huerde:.0%}"
+    )
+
+plt.xlabel("Konzentration der Dirichlet-Verteilung")
+plt.ylabel("Durchschnittlicher Gallagher-Index")
+plt.title("Robustheit gegenüber regionalen Unterschieden")
+plt.xticks(konzentrationen)
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
