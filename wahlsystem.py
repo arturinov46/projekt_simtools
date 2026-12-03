@@ -10,7 +10,7 @@ rng = np.random.default_rng(42)
 
 parteien = ["A", "B", "C", "D", "E"]
 
-basis = np.array([0.35, 0.28, 0.20, 0.12, 0.05])
+basis = np.array([0.35, 0.30, 0.17, 0.13, 0.05])
 
 anzahl_wahlkreise = 100
 waehler_pro_wahlkreis = 1000
@@ -533,5 +533,294 @@ plt.title("Robustheit gegenüber regionalen Unterschieden")
 plt.xticks(konzentrationen)
 plt.legend()
 plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+
+# ==================================================
+# 11. MARKOV-KETTEN: MEHRERE WAHLPERIODEN
+# ==================================================
+
+# Übergangsmatrix
+P = np.array([
+    [0.85, 0.08, 0.04, 0.02, 0.01],
+    [0.07, 0.85, 0.05, 0.02, 0.01],
+    [0.04, 0.05, 0.85, 0.04, 0.02],
+    [0.03, 0.03, 0.05, 0.85, 0.04],
+    [0.02, 0.02, 0.05, 0.06, 0.85]
+])
+
+assert np.allclose(P.sum(axis=1), 1)
+
+anzahl_perioden = 10
+anzahl_pfade = 1000
+modell_waehler = 100000
+
+rng_markov = np.random.default_rng(2026)
+
+
+# --------------------------------------------------
+# Parteipräferenzen weiterentwickeln
+# --------------------------------------------------
+
+def naechste_praeferenzen(anzahlen, generator):
+
+    neue_anzahlen = np.zeros(
+        len(parteien), dtype=int
+    )
+
+    for i, anzahl in enumerate(anzahlen):
+
+        wechsel = generator.multinomial(
+            int(anzahl), P[i]
+        )
+
+        neue_anzahlen += wechsel
+
+    return neue_anzahlen
+
+
+# --------------------------------------------------
+# Wahl mit aktuellen Präferenzen erzeugen
+# --------------------------------------------------
+
+def generiere_periodenwahl(anteile, generator):
+
+    regionale_anteile = generator.dirichlet(
+        anteile * 30,
+        size=anzahl_wahlkreise
+    )
+
+    stimmen = np.array([
+        generator.multinomial(
+            waehler_pro_wahlkreis, p
+        )
+        for p in regionale_anteile
+    ])
+
+    return stimmen
+
+
+# --------------------------------------------------
+# Simulation mehrerer Wahlperioden
+# --------------------------------------------------
+
+stimmen_pfade = np.zeros(
+    (anzahl_pfade, anzahl_perioden, len(parteien))
+)
+
+sitze_pfade = {
+    name: np.zeros(
+        (anzahl_pfade, anzahl_perioden, len(parteien))
+    )
+    for name in namen
+}
+
+gallagher_pfade = {
+    name: np.zeros((anzahl_pfade, anzahl_perioden))
+    for name in namen
+}
+
+
+for pfad in range(anzahl_pfade):
+
+    # Jeder Pfad beginnt mit derselben Basisverteilung
+    anzahlen = rng_markov.multinomial(
+        modell_waehler, basis
+    )
+
+    for periode in range(anzahl_perioden):
+
+        if periode > 0:
+            anzahlen = naechste_praeferenzen(
+                anzahlen, rng_markov
+            )
+
+        anteile = anzahlen / anzahlen.sum()
+
+        stimmen = generiere_periodenwahl(
+            anteile, rng_markov
+        )
+
+        gesamt = stimmen.sum(axis=0)
+
+        stimmen_pfade[pfad, periode] = (
+            gesamt / gesamt.sum()
+        )
+
+        a_ohne, b, c_ohne = berechne_wahlsysteme(
+            stimmen, sperrklausel=0.0
+        )
+
+        a_mit, _, c_mit = berechne_wahlsysteme(
+            stimmen, sperrklausel=0.05
+        )
+
+        sitzwerte = [
+            a_ohne, a_mit, b, c_ohne, c_mit
+        ]
+
+        for name, sitze in zip(namen, sitzwerte):
+
+            sitze_pfade[name][pfad, periode] = sitze
+
+            gallagher_pfade[name][pfad, periode] = (
+                gallagher(gesamt, sitze)
+            )
+
+
+print("\nMARKOV-SIMULATION ABGESCHLOSSEN")
+print("Unabhängige Pfade:", anzahl_pfade)
+print("Wahlperioden je Pfad:", anzahl_perioden)
+
+
+# ==================================================
+# 12. AUSWERTUNG DER MARKOV-SIMULATION
+# ==================================================
+
+perioden = np.arange(1, anzahl_perioden + 1)
+
+mittlere_stimmen = stimmen_pfade.mean(axis=0) * 100
+
+print("\nDURCHSCHNITTLICHE STIMMENANTEILE\n")
+
+for t in range(anzahl_perioden):
+
+    print(f"Wahlperiode {t + 1}")
+
+    for i, partei in enumerate(parteien):
+        print(
+            f"Partei {partei}: "
+            f"{mittlere_stimmen[t, i]:.2f}%"
+        )
+
+    print()
+
+
+# ==================================================
+# 13. VISUALISIERUNGEN DER MARKOV-KETTEN
+# ==================================================
+
+# Diagramm 6: Entwicklung der Stimmenanteile
+
+plt.figure(figsize=(11, 6))
+
+for i, partei in enumerate(parteien):
+
+    plt.plot(
+        perioden,
+        mittlere_stimmen[:, i],
+        marker="o",
+        label=f"Partei {partei}"
+    )
+
+plt.xlabel("Wahlperiode")
+plt.ylabel("Durchschnittlicher Stimmenanteil (%)")
+plt.title("Entwicklung der Parteipräferenzen")
+plt.xticks(perioden)
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+
+# Diagramm 7: Entwicklung der Disproportionalität
+
+plt.figure(figsize=(11, 6))
+
+for name in namen:
+
+    mittel = gallagher_pfade[name].mean(axis=0)
+
+    plt.plot(
+        perioden,
+        mittel,
+        marker="o",
+        label=name
+    )
+
+plt.xlabel("Wahlperiode")
+plt.ylabel("Durchschnittlicher Gallagher-Index")
+plt.title("Disproportionalität über mehrere Wahlperioden")
+plt.xticks(perioden)
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+
+# Diagramm 8: Durchschnittliche Sitze von Partei E
+
+plt.figure(figsize=(11, 6))
+
+for name in namen:
+
+    mittel = sitze_pfade[name].mean(axis=0)
+
+    plt.plot(
+        perioden,
+        mittel[:, 4],
+        marker="o",
+        label=name
+    )
+
+plt.xlabel("Wahlperiode")
+plt.ylabel("Durchschnittliche Sitze von Partei E")
+plt.title("Partei E im Vergleich der Wahlsysteme")
+plt.xticks(perioden)
+plt.legend()
+plt.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+
+# ==================================================
+# EINZELNE WAHLERGEBNISSE BETRACHTEN
+# ==================================================
+
+wahl_nummer = 575  # Gewünschte Simulation
+
+index = wahl_nummer - 1
+
+stimmen = stimmen_ergebnisse[index]
+stimmenanteile = stimmen / stimmen.sum() * 100
+
+print(f"\nERGEBNIS DER SIMULATION {wahl_nummer}\n")
+
+for i, partei in enumerate(parteien):
+    print(
+        f"Partei {partei}: "
+        f"{stimmen[i]} Stimmen "
+        f"({stimmenanteile[i]:.2f}%)"
+    )
+
+print("\nSITZVERTEILUNGEN\n")
+
+for name, daten in ergebnisse.items():
+    print(f"{name}: {daten[index]}")
+
+
+# Visualisierung einer einzelnen Wahl
+
+x = np.arange(len(parteien))
+breite = 0.16
+
+plt.figure(figsize=(13, 7))
+
+for i, (name, daten) in enumerate(ergebnisse.items()):
+    plt.bar(
+        x + (i - 2) * breite,
+        daten[index],
+        breite,
+        label=name
+    )
+
+plt.xticks(x, parteien)
+plt.xlabel("Partei")
+plt.ylabel("Anzahl der Sitze")
+plt.title(f"Sitzverteilung der Simulation {wahl_nummer}")
+
+plt.legend()
+plt.grid(axis="y", alpha=0.3)
 plt.tight_layout()
 plt.show()
