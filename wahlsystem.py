@@ -1,4 +1,3 @@
-
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -778,7 +777,7 @@ plt.show()
 # EINZELNE WAHLERGEBNISSE BETRACHTEN
 # ==================================================
 
-wahl_nummer = 575  # Gewünschte Simulation
+wahl_nummer = 25  # Gewünschte Simulation
 
 index = wahl_nummer - 1
 
